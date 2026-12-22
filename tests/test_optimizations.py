@@ -3573,3 +3573,53 @@ def test_has_fatal_403_detects_real_failures():
         "WARNING: Failed to download m3u8 information: HTTP Error 403: Forbidden\n"
         "ERROR: unable to download video data: HTTP Error 403: Forbidden"
     ) is True
+
+
+@pytest.mark.parametrize(
+    ("url", "expected"),
+    [
+        ("https://www.instagram.com/p/abc/", True),
+        ("https://old.reddit.com/r/x/comments/1/", True),
+        ("https://youtu.be/abc", True),
+        ("https://imginn.com/p/abc/", False),
+        ("https://notinstagram.com/p/abc/", False),
+        (None, True),
+    ],
+)
+def test_cookie_warning_applies(url, expected):
+    assert bot._cookie_warning_applies(url) is expected
+
+
+@pytest.mark.parametrize(
+    ("url", "warned"),
+    [
+        ("https://www.instagram.com/p/abc/", True),
+        ("https://imginn.com/p/abc/", False),
+    ],
+)
+def test_cookie_warning_dm_only_for_cookie_sites(monkeypatch, url, warned):
+    warnings_sent = []
+
+    async def fake_warning(_client):
+        warnings_sent.append(True)
+
+    monkeypatch.setattr(bot, "_maybe_send_cookie_warning", fake_warning)
+
+    async def fake_download():
+        return "", "[ERROR] Access denied (403). Cookies may be missing, expired, or not allowed to view this post."
+
+    errors = []
+
+    async def on_error(msg):
+        errors.append(msg)
+
+    async def runner():
+        JOB_SEMAPHORE._value = MAX_CONCURRENT_JOBS
+        result = await _run_download_phase(fake_download(), on_error, None, url=url)
+        await asyncio.sleep(0)
+        await asyncio.sleep(0)
+        return result
+
+    assert asyncio.run(runner()) is None
+    assert len(errors) == 1
+    assert bool(warnings_sent) is warned

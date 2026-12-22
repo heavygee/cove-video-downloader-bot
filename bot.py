@@ -4474,6 +4474,17 @@ def busy_message() -> str:
     )
 
 
+# Sites where a 403 plausibly means the login cookies in cookies.txt went stale.
+COOKIE_WARNING_DOMAINS = {
+    "instagram.com", "reddit.com", "redd.it", "youtube.com", "youtu.be",
+}
+
+
+def _cookie_warning_applies(url: str | None) -> bool:
+    # Unknown URL keeps the old behavior; otherwise skip sites cookies.txt doesn't cover.
+    return url is None or host_matches(hostname_for(url), COOKIE_WARNING_DOMAINS)
+
+
 async def _safe_notify(callback, kind: str, *args) -> None:
     # Result callbacks send Discord replies and can fail (expired interaction
     # token, missing permissions); never let that crash the job.
@@ -4493,6 +4504,7 @@ async def _run_download_phase(
     no_file_msg: str = "Download failed.",
     kind: str = "video",
     job_id: int | None = None,
+    url: str | None = None,
 ) -> tuple[str, str] | None:
     """Run a download coroutine under JOB_SEMAPHORE and release it before returning.
 
@@ -4541,7 +4553,7 @@ async def _run_download_phase(
             if not filepath or not os.path.exists(filepath):
                 msg = error_str or no_file_msg
                 log.error("%s failed. Full log:\n%s", kind.capitalize(), log_text)
-                if error_str and "cookies" in error_str.lower():
+                if error_str and "cookies" in error_str.lower() and _cookie_warning_applies(url):
                     spawn_tracked(_maybe_send_cookie_warning(client))
                 await _safe_notify(on_error, kind, msg)
                 return None
@@ -4551,7 +4563,7 @@ async def _run_download_phase(
             _temp_reserved_mb = max(0, _temp_reserved_mb - charged_mb)
 
 
-async def _run_shared_download(download_coro_factory, *, kind, too_big_msg, no_file_msg, job_id):
+async def _run_shared_download(download_coro_factory, *, kind, too_big_msg, no_file_msg, job_id, url=None):
     notices = []
 
     async def record_error(message):
@@ -4572,6 +4584,7 @@ async def _run_shared_download(download_coro_factory, *, kind, too_big_msg, no_f
         no_file_msg=no_file_msg,
         kind=kind,
         job_id=job_id,
+        url=url,
     )
     return result, notices
 
@@ -4642,6 +4655,7 @@ async def _process_shared_url(
                         too_big_msg=too_big_msg,
                         no_file_msg=no_file_msg,
                         job_id=job_id,
+                        url=url,
                     )
                 )
             except BaseException:
@@ -4775,6 +4789,7 @@ async def process_clip_url(
                 no_file_msg="Clip failed.",
                 kind="clip",
                 job_id=job_id,
+                url=url,
             )
         finally:
             _work_jobs.pop(job_id, None)
@@ -4831,6 +4846,7 @@ async def process_gif_url(
                 no_file_msg="GIF conversion failed.",
                 kind="gif",
                 job_id=job_id,
+                url=url,
             )
         finally:
             _work_jobs.pop(job_id, None)
